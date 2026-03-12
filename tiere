@@ -1,0 +1,372 @@
+// ============================================================
+//  SANDBOXELS — Animals Mod  v1.0
+//  Füge diese Datei als Mod in Sandboxels ein:
+//  Sandboxels öffnen → Menü → Mods → "Load Mod from File"
+// ============================================================
+
+// ────────────────────────────────────────────────────────────
+// Hilfsfunktionen
+// ────────────────────────────────────────────────────────────
+
+/** Gibt true zurück, wenn ein Pixel ein bestimmtes Element ist */
+function is(pixel, name) {
+  return pixel && pixel.element === name;
+}
+
+/** Gibt ein zufälliges Element eines Arrays zurück */
+function rnd(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+/** Wandelt ein Pixel in ein anderes Element um */
+function become(pixel, name) {
+  pixel.element = name;
+  pixel.color = elements[name].color;
+}
+
+// ────────────────────────────────────────────────────────────
+// 1. FISCH  (schwimmt im Wasser)
+// ────────────────────────────────────────────────────────────
+elements.fish = {
+  color: "#FF8C00",
+  colorArray: ["#FF8C00", "#FFA040", "#E07020", "#FFB347"],
+  state: "solid",
+  density: 0.95,
+  category: "Animals",
+  hidden: false,
+  desc: "Ein Fisch, der im Wasser schwimmt. Stirbt an Land.",
+
+  tick(pixel) {
+    const neighbors = getNeighbors(pixel);
+
+    // Stirbt, wenn nicht in Wasser
+    const inWater = neighbors.some(n => n && (n.element === "water" || n.element === "salt-water"));
+    if (!inWater) {
+      pixel.health = (pixel.health || 100) - 3;
+      if (pixel.health <= 0) {
+        become(pixel, "meat");
+        return;
+      }
+    } else {
+      pixel.health = Math.min(100, (pixel.health || 100) + 1);
+    }
+
+    // Schwimmen: zufällig horizontal oder vertikal im Wasser bewegen
+    if (Math.random() < 0.4) {
+      const dx = rnd([-1, 0, 1]);
+      const dy = rnd([-1, 0, 1]);
+      const nx = pixel.x + dx;
+      const ny = pixel.y + dy;
+      const neighbor = getPixel(nx, ny);
+      if (neighbor && (neighbor.element === "water" || neighbor.element === "salt-water")) {
+        swapPixels(pixel, neighbor);
+      }
+    }
+
+    // Vermehrung: selten, wenn zwei Fische nebeneinander im Wasser
+    if (Math.random() < 0.0005) {
+      const fishNeighbor = neighbors.find(n => n && n.element === "fish");
+      if (fishNeighbor && inWater) {
+        const empty = neighbors.find(n => n && (n.element === "water"));
+        if (empty) become(empty, "fish");
+      }
+    }
+  }
+};
+
+// ────────────────────────────────────────────────────────────
+// 2. VOGEL  (fliegt durch Luft, landet auf Boden)
+// ────────────────────────────────────────────────────────────
+elements.bird = {
+  color: "#4FC3F7",
+  colorArray: ["#4FC3F7", "#29B6F6", "#81D4FA", "#E53935"],
+  state: "solid",
+  density: 0.3,
+  category: "Animals",
+  desc: "Ein Vogel, der durch die Luft fliegt.",
+
+  tick(pixel) {
+    if (!pixel.vx) pixel.vx = rnd([-1, 1]);
+    if (!pixel.vy) pixel.vy = 0;
+
+    // Fliegen: zufällig auf- oder abwärts flattern
+    if (Math.random() < 0.3) pixel.vy = rnd([-1, 0, 1]);
+    if (Math.random() < 0.1) pixel.vx *= -1; // Richtung wechseln
+
+    const nx = pixel.x + pixel.vx;
+    const ny = pixel.y + pixel.vy;
+    const target = getPixel(nx, ny);
+
+    if (!target || target.element === "air" || target.element === "empty" || target.element === "smoke") {
+      movePixel(pixel, nx, ny);
+    } else if (target.element === "water" || target.element === "sand" || target.element === "stone") {
+      // Landet auf festem Untergrund
+      pixel.vy = 0;
+    } else if (target.element === "fire" || target.element === "lava") {
+      become(pixel, "ash");
+    } else {
+      pixel.vx *= -1;
+    }
+
+    // Stirbt an Lava oder extremer Hitze — wandelt sich in Federn um
+    const neighbors = getNeighbors(pixel);
+    if (neighbors.some(n => n && (n.element === "fire" || n.element === "lava"))) {
+      become(pixel, "ash");
+    }
+  }
+};
+
+// ────────────────────────────────────────────────────────────
+// 3. KATZE  (läuft auf Boden, flieht vor Feuer)
+// ────────────────────────────────────────────────────────────
+elements.cat = {
+  color: "#F5DEB3",
+  colorArray: ["#F5DEB3", "#D2691E", "#808080", "#1a1a1a"],
+  state: "solid",
+  density: 1.1,
+  category: "Animals",
+  desc: "Eine Katze, die auf dem Boden läuft. Frisst Mäuse!",
+
+  tick(pixel) {
+    if (!pixel.vx) pixel.vx = rnd([-1, 1]);
+
+    // Schwerkraft
+    const below = getPixel(pixel.x, pixel.y + 1);
+    if (below && (below.element === "air" || below.element === "empty")) {
+      movePixel(pixel, pixel.x, pixel.y + 1);
+      return;
+    }
+
+    // Frisst Mäuse
+    const neighbors = getNeighbors(pixel);
+    const mouse = neighbors.find(n => n && n.element === "mouse");
+    if (mouse) {
+      become(mouse, "air");
+      return;
+    }
+
+    // Flieht vor Feuer
+    const fire = neighbors.find(n => n && (n.element === "fire" || n.element === "lava"));
+    if (fire) {
+      pixel.vx = fire.x < pixel.x ? 1 : -1;
+    }
+
+    // Läuft horizontal
+    if (Math.random() < 0.5) {
+      if (Math.random() < 0.05) pixel.vx *= -1;
+      const nx = pixel.x + pixel.vx;
+      const target = getPixel(nx, pixel.y);
+      if (!target || target.element === "air" || target.element === "empty") {
+        movePixel(pixel, nx, pixel.y);
+      } else {
+        pixel.vx *= -1;
+      }
+    }
+
+    // Verbrennt
+    if (neighbors.some(n => n && (n.element === "fire" || n.element === "lava"))) {
+      pixel.health = (pixel.health || 100) - 10;
+      if (pixel.health <= 0) become(pixel, "ash");
+    }
+  }
+};
+
+// ────────────────────────────────────────────────────────────
+// 4. MAUS  (huscht schnell umher, flieht vor Katzen)
+// ────────────────────────────────────────────────────────────
+elements.mouse = {
+  color: "#9E9E9E",
+  colorArray: ["#9E9E9E", "#BDBDBD", "#757575"],
+  state: "solid",
+  density: 1.0,
+  category: "Animals",
+  desc: "Eine Maus. Wird von der Katze gefressen!",
+
+  tick(pixel) {
+    if (!pixel.vx) pixel.vx = rnd([-1, 1]);
+
+    // Schwerkraft
+    const below = getPixel(pixel.x, pixel.y + 1);
+    if (below && (below.element === "air" || below.element === "empty")) {
+      movePixel(pixel, pixel.x, pixel.y + 1);
+      return;
+    }
+
+    // Flieht vor Katze
+    const neighbors = getNeighbors(pixel);
+    const cat = neighbors.find(n => n && n.element === "cat");
+    if (cat) {
+      pixel.vx = cat.x < pixel.x ? 2 : -2;
+    }
+
+    // Schnelle Bewegung
+    if (Math.random() < 0.7) {
+      if (Math.random() < 0.1) pixel.vx *= -1;
+      const step = Math.sign(pixel.vx);
+      const nx = pixel.x + step;
+      const target = getPixel(nx, pixel.y);
+      if (!target || target.element === "air" || target.element === "empty") {
+        movePixel(pixel, nx, pixel.y);
+      } else {
+        pixel.vx *= -1;
+      }
+    }
+
+    // Vermehrung (sehr selten)
+    if (Math.random() < 0.001) {
+      const mouseNeighbor = neighbors.find(n => n && n.element === "mouse");
+      if (mouseNeighbor) {
+        const empty = neighbors.find(n => n && (n.element === "air" || n.element === "empty"));
+        if (empty) become(empty, "mouse");
+      }
+    }
+  }
+};
+
+// ────────────────────────────────────────────────────────────
+// 5. BIENE  (fliegt, bestäubt Pflanzen, produziert Honig)
+// ────────────────────────────────────────────────────────────
+elements.bee = {
+  color: "#FFD600",
+  colorArray: ["#FFD600", "#FF8F00", "#FFF176"],
+  state: "solid",
+  density: 0.4,
+  category: "Animals",
+  desc: "Eine Biene. Fliegt umher und produziert Honig.",
+
+  tick(pixel) {
+    if (!pixel.vx) pixel.vx = rnd([-1, 1]);
+    if (!pixel.vy) pixel.vy = rnd([-1, 1]);
+    if (!pixel.honeyTimer) pixel.honeyTimer = 0;
+
+    pixel.honeyTimer++;
+
+    // Flattern
+    if (Math.random() < 0.4) pixel.vy = rnd([-1, 0, 1]);
+    if (Math.random() < 0.2) pixel.vx *= -1;
+
+    const nx = pixel.x + pixel.vx;
+    const ny = pixel.y + pixel.vy;
+    const target = getPixel(nx, ny);
+
+    if (!target || target.element === "air" || target.element === "empty") {
+      movePixel(pixel, nx, ny);
+    } else {
+      pixel.vx *= -1;
+      pixel.vy *= -1;
+    }
+
+    // Produziert Honig nach einer Weile
+    if (pixel.honeyTimer > 500 && Math.random() < 0.01) {
+      const neighbors = getNeighbors(pixel);
+      const empty = neighbors.find(n => n && (n.element === "air" || n.element === "empty"));
+      if (empty) {
+        become(empty, "honey");
+        pixel.honeyTimer = 0;
+      }
+    }
+
+    // Stirbt im Wasser
+    const neighbors = getNeighbors(pixel);
+    if (neighbors.some(n => n && n.element === "water")) {
+      pixel.health = (pixel.health || 100) - 5;
+      if (pixel.health <= 0) become(pixel, "air");
+    }
+  }
+};
+
+// ────────────────────────────────────────────────────────────
+// 6. HONIG  (zähflüssige Flüssigkeit, produziert von Bienen)
+// ────────────────────────────────────────────────────────────
+elements.honey = {
+  color: "#FFA000",
+  colorArray: ["#FFA000", "#FF8F00", "#FFB300"],
+  state: "liquid",
+  density: 1.4,
+  viscosity: 20,
+  category: "Animals",
+  desc: "Honig, produziert von Bienen. Sehr zähflüssig.",
+  flammable: 20,
+  burn_time: 30
+};
+
+// ────────────────────────────────────────────────────────────
+// 7. SCHLANGE  (kriecht, tötet Mäuse und kleine Tiere)
+// ────────────────────────────────────────────────────────────
+elements.snake = {
+  color: "#388E3C",
+  colorArray: ["#388E3C", "#2E7D32", "#66BB6A", "#1B5E20"],
+  state: "solid",
+  density: 1.2,
+  category: "Animals",
+  desc: "Eine Schlange. Kriecht und frisst Mäuse.",
+
+  tick(pixel) {
+    if (!pixel.vx) pixel.vx = rnd([-1, 1]);
+
+    // Schwerkraft
+    const below = getPixel(pixel.x, pixel.y + 1);
+    if (below && (below.element === "air" || below.element === "empty")) {
+      movePixel(pixel, pixel.x, pixel.y + 1);
+      return;
+    }
+
+    const neighbors = getNeighbors(pixel);
+
+    // Frisst Mäuse und Vögel
+    const prey = neighbors.find(n => n && (n.element === "mouse" || n.element === "bird"));
+    if (prey) {
+      become(prey, "air");
+      return;
+    }
+
+    // Langsame Kriechbewegung
+    if (Math.random() < 0.3) {
+      if (Math.random() < 0.05) pixel.vx *= -1;
+      const nx = pixel.x + pixel.vx;
+      const target = getPixel(nx, pixel.y);
+      if (!target || target.element === "air" || target.element === "empty") {
+        movePixel(pixel, nx, pixel.y);
+      } else {
+        pixel.vx *= -1;
+      }
+    }
+
+    // Verbrennt
+    if (neighbors.some(n => n && (n.element === "fire" || n.element === "lava"))) {
+      pixel.health = (pixel.health || 100) - 8;
+      if (pixel.health <= 0) become(pixel, "ash");
+    }
+  }
+};
+
+// ────────────────────────────────────────────────────────────
+// 8. FLEISCH  (entsteht, wenn Tiere sterben — brennbar)
+// ────────────────────────────────────────────────────────────
+elements.meat = {
+  color: "#E53935",
+  colorArray: ["#E53935", "#C62828", "#EF9A9A"],
+  state: "solid",
+  density: 1.3,
+  category: "Animals",
+  desc: "Rohes Fleisch. Entsteht, wenn Tiere sterben.",
+  flammable: 30,
+  burn_time: 60,
+
+  tick(pixel) {
+    // Fault langsam (wird zu Schlamm)
+    if (Math.random() < 0.0002) {
+      become(pixel, "mud");
+    }
+  }
+};
+
+// ────────────────────────────────────────────────────────────
+// Mod-Metadaten
+// ────────────────────────────────────────────────────────────
+modInfo = {
+  name: "Animals Mod",
+  author: "Claude",
+  version: "1.0",
+  description: "Fügt Tiere hinzu: Fisch, Vogel, Katze, Maus, Biene, Honig, Schlange und Fleisch."
+};
